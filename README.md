@@ -2,7 +2,9 @@
 
 Até onde vale a pena investir em cada campanha antes de o retorno derreter.
 
-App: https://icarocurvas.streamlit.app/
+App: https://icarocurvahill.streamlit.app/
+
+🌐 Português e inglês: botão PT/EN no topo da barra lateral (ou `?lang=en` na URL).
 
 Curvas de resposta (curva de Hill) do investimento semanal em mídia contra **contas abertas**, uma curva por
 campanha (mídia × tipo × subtipo), para saber quais campanhas ainda têm espaço e quais já saturaram.
@@ -39,5 +41,13 @@ dados/gerar_base.py    gerador da base sintética
 dados/*.csv            base semanal e parâmetros verdadeiros
 assets/                imagens
 ```
+
+## English
+
+**Ícaro — media response curves.** How far it pays to invest in each campaign before the return melts away.
+Hill response curves of weekly media spend against **accounts opened**, one per campaign (channel × product ×
+format), on a **synthetic** fintech dataset whose true curves are known — so the app lets you check whether the
+model got it right. Tabs: curves, saturation (marginal CAC and saturation spend), budget simulator, data, how the
+model works and glossary. The whole app switches to English with the PT/EN toggle in the sidebar (or `?lang=en`).
 
 Gabriela Gatti Rodrigues · [LinkedIn](https://linkedin.com/in/gabriela-gatti-rodrigues)
