@@ -22,6 +22,11 @@ fintech, com as curvas verdadeiras conhecidas — dá para conferir no app se o 
 - **Dados:** análise exploratória no estilo dashboard (KPIs, evolução por mídia, CAC, mapa de calor, dispersão).
 - **Como o modelo funciona** e **Glossário**, escritos para quem não é da área.
 
+## Conversa com os outros projetos
+[Dashboard Inteligente](https://dashboardinteligente.streamlit.app/) mostra o que mudou → **Ícaro** divide a verba →
+[Multiverso](https://multiverso-geolift.streamlit.app/) testa e mede o efeito real → [Prisma](https://prisma-mmm.streamlit.app/)
+(MMM) junta todas as mídias. O resultado do MMM ou do GeoLift entra na calculadora como % de contas incrementais.
+
 ## Modelo
 - Curva de Hill: `contas = β · gasto^α / (gasto^α + γ^α)`.
 - Penalização ridge nos parâmetros (em log), mais forte quando a campanha tem poucas semanas.

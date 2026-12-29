@@ -1,4 +1,5 @@
 """Ícaro — curvas de resposta de mídia: até onde vale a pena investir."""
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -716,9 +717,10 @@ MESES = i18n.MESES_EN if EN else i18n.MESES_PT
 
 
 @st.cache_data
-def fronteira(campanhas: tuple, lam: float, jan_max: int, pesos: tuple, piso: tuple, ltv: tuple, rec: tuple, marg: tuple):
+def fronteira(campanhas: tuple, lam: float, jan_max: int, pesos: tuple, piso: tuple, ltv: tuple, rec: tuple, marg: tuple,
+              fator: tuple):
     ajs = ajustar(campanhas, lam, jan_max)
-    return P.fronteira([ajs[c] for c in campanhas], np.array(pesos), teto, np.array(piso), np.array(ltv),
+    return P.fronteira([replace(ajs[c], beta=ajs[c].beta * f) for c, f in zip(campanhas, fator)], np.array(pesos), teto, np.array(piso), np.array(ltv),
                        np.array(rec), np.array(marg))
 
 
@@ -772,6 +774,27 @@ with abas[3]:
                      "de dinheiro no tempo. Com dado real, o LTV viria de um modelo, como o da Cassandra.",
                      "LTV = revenue per month × margin × lifetime. These are made-up example values, with no discounting. "
                      "With real data, LTV would come from a model, like the one in Cassandra."))
+    with st.expander(L("Ajuste com MMM ou GeoLift (opcional)", "MMM or GeoLift adjustment (optional)")):
+        st.markdown(L("A curva conta toda conta que chegou pela campanha, mas parte dessas pessoas abriria a conta de qualquer jeito. "
+                      "Um MMM (como o Prisma) ou um GeoLift (como o Multiverso) estima **quanto é incremental**. Informe aqui e a "
+                      "verba se redistribui.",
+                      "The curve counts every account that came through the campaign, but some of those people would have opened one "
+                      "anyway. An MMM (like Prisma) or a GeoLift (like Multiverso) estimates **how much is incremental**. Enter it "
+                      "here and the budget is redistributed."))
+        midias_c = sorted({c.split(" | ")[0] for c in camps})
+        inc = st.data_editor(pd.DataFrame([[100] * len(midias_c)], columns=midias_c,
+                                          index=[L("Contas incrementais (%)", "Incremental accounts (%)")]),
+                             width="stretch", key=f"incremental_{i18n.idioma()}", column_config={
+                                 m: st.column_config.NumberColumn(min_value=1, max_value=100, format="%d", required=True)
+                                 for m in midias_c})
+        st.caption(L("100% = sem ajuste.", "100% = no adjustment."))
+    fator = np.array([float(inc.iloc[0][c.split(" | ")[0]]) / 100 for c in camps])
+    # menos contas incrementais = curva mais baixa; CAC, ROAS e a divisão da verba acompanham
+    lista_aj = [replace(ajustes[c], beta=ajustes[c].beta * f) for c, f in zip(camps, fator)]
+    if (fator < 1).any():
+        st.info(L("Ajuste ligado: contas, CAC, ROAS e LTV desta aba e do plano do ano consideram só o que é **incremental**.",
+                  "Adjustment on: accounts, CAC, ROAS and LTV in this tab and in the annual plan count only what is "
+                  "**incremental**."), icon="🔗")
     valor = {t: P.valor_por_conta(*prem.loc[V(t)]) for t in tipos}
     ltv, rec12, marg_mes = (np.array([valor[c.split(" | ")[1]][k] for c in camps])
                             for k in ("ltv", "receita_12m", "margem_mes"))
@@ -784,7 +807,8 @@ with abas[3]:
     n_opt, n_prop = prever(x_opt), prever(x_prop)
     r_opt = P.resumo(x_opt, n_opt, ltv, rec12, marg_mes)
     r_prop = P.resumo(x_prop, n_prop, ltv, rec12, marg_mes)
-    FR = fronteira(tuple(camps), lam, jan_max, tuple(pesos), tuple(piso), tuple(ltv), tuple(rec12), tuple(marg_mes))
+    FR = fronteira(tuple(camps), lam, jan_max, tuple(pesos), tuple(piso), tuple(ltv), tuple(rec12), tuple(marg_mes),
+                   tuple(fator))
 
     def dif(k, casas=1):
         d = (r_opt[k] / r_prop[k] - 1) * 100
@@ -907,6 +931,32 @@ with abas[3]:
     fv.update_xaxes(title=L("Verba do mês (R$ mil)", "Monthly budget (R$ K)"), **EIXO)
     fv.update_yaxes(title=L("LTV por R$ 1 a mais", "LTV per extra R$ 1"), rangemode="tozero", **EIXO)
     st.plotly_chart(fv, width="stretch")
+
+    # ---------------- com quem o Ícaro conversa
+    st.markdown(L("#### Como este projeto conversa com os outros", "#### How this project connects to the others"))
+    st.markdown(L("""
+Cada projeto responde uma parte da mesma pergunta: **onde pôr a verba de mídia?**
+
+1. [**Dashboard Inteligente**](https://dashboardinteligente.streamlit.app/) mostra o que mudou e em qual campanha.
+2. **Ícaro** (você está aqui) divide a verba do mês entre as campanhas.
+3. [**Multiverso**](https://multiverso-geolift.streamlit.app/) testa numa região e mede quanto a mídia trouxe de verdade.
+4. [**Prisma**](https://prisma-mmm.streamlit.app/), o MMM, junta todas as mídias, o efeito que fica para as semanas
+   seguintes e os fatores de fora. O resultado do Multiverso ajuda a calibrar o Prisma.
+
+O que sai do Prisma ou do Multiverso volta para cá no **ajuste com MMM ou GeoLift**, no começo desta aba. Os projetos usam
+bases sintéticas diferentes, então a ligação é de método: os números de um não entram sozinhos no outro.
+""", """
+Each project answers part of the same question: **where should the media budget go?**
+
+1. [**Smart Dashboard**](https://dashboardinteligente.streamlit.app/?lang=en) shows what changed and in which campaign.
+2. **Ícaro** (you are here) splits the monthly budget across campaigns.
+3. [**Multiverso**](https://multiverso-geolift.streamlit.app/) tests in a region and measures what the media really brought.
+4. [**Prisma**](https://prisma-mmm.streamlit.app/?lang=en), the MMM, brings together all channels, the effect that carries over
+   into the following weeks and outside factors. The Multiverso result helps calibrate Prisma.
+
+What comes out of Prisma or Multiverso feeds back here through the **MMM or GeoLift adjustment** at the top of this tab. The
+projects use different synthetic datasets, so the link is in the method: one's numbers don't flow into the other on their own.
+"""))
 
 # ================================================================== PERFORMANCE DE MÍDIA
 def funil(d):
