@@ -1,4 +1,6 @@
 """Ícaro — curvas de resposta de mídia: até onde vale a pena investir."""
+import importlib
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -6,6 +8,16 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+
+# No Streamlit Cloud, uma atualização pode trazer o app.py novo e manter na memória os módulos antigos.
+# Aqui eles são relidos sempre que o arquivo mudou.
+for _nome in ("icaro.i18n", "icaro.modelo", "icaro.plano"):
+    _novo = _nome not in sys.modules
+    _mod = importlib.import_module(_nome)
+    _data = Path(_mod.__file__).stat().st_mtime_ns
+    if not _novo and getattr(_mod, "_lido_em", None) != _data:
+        importlib.reload(_mod)
+    _mod._lido_em = _data
 
 from icaro import modelo as M
 from icaro import plano as P
@@ -34,15 +46,9 @@ st.markdown("""
 <style>
 h1, h2, h3 { letter-spacing: -0.01em; }
 .selo {display:inline-block; padding:2px 10px; border-radius:999px; font-size:0.78rem; font-weight:600;
-       background:#e8f1fc; color:#0e3f7a; border:1px solid #9cc2ee; margin-left:6px; vertical-align:middle;}
-.nota {font-size:0.9rem; color:#52514e;}
-.caixa {background:#f3f7fc; border-left:4px solid #2a78d6; padding:12px 16px; border-radius:6px; margin:6px 0 14px;}
-@media (prefers-color-scheme: dark) {
-  .selo {background:#16304f; color:#cfe2f8; border-color:#3987e5;}
-  .caixa, .caixa * {color:#ffffff !important;}
-  .caixa {background:#15212f;}
-  .nota {color:#c3c2b7;}
-}
+       background:rgba(42,120,214,.14); border:1px solid #6ea6e3; margin-left:6px; vertical-align:middle;}
+.nota {font-size:0.9rem; opacity:.75;}
+.caixa {background:rgba(42,120,214,.10); border-left:4px solid #2a78d6; padding:12px 16px; border-radius:6px; margin:6px 0 14px;}
 </style>
 """, unsafe_allow_html=True)
 
