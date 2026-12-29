@@ -7,6 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from icaro import modelo as M
+from icaro import plano as P
 from icaro import i18n
 from icaro.i18n import L
 
@@ -79,9 +80,13 @@ COLUNAS_EN = {
     "MAPE curva final (%)": "Final curve MAPE (%)",
     "Gasto hoje (R$ mil/sem.)": "Spend today (R$ K/wk)", "Gasto de saturação (R$ mil/sem.)": "Saturation spend (R$ K/wk)",
     "CAC médio hoje (R$)": "Avg CAC today (R$)", "CAC marginal hoje (R$)": "Marginal CAC today (R$)",
-    "Gasto hoje (R$ mil)": "Spend today (R$ K)", "Sugerido (R$ mil)": "Suggested (R$ K)", "Variação (%)": "Change (%)",
-    "Contas hoje": "Accounts today", "Contas no sugerido": "Accounts at suggested",
-    "CAC marginal no sugerido (R$)": "Marginal CAC at suggested (R$)",
+    "O que fazer": "What to do", "Hoje (R$ mil/mês)": "Today (R$ K/month)", "Plano (R$ mil/mês)": "Plan (R$ K/month)",
+    "Variação (%)": "Change (%)", "Contas no mês": "Accounts in the month", "CAC (R$)": "CAC (R$)",
+    "CAC da próxima conta (R$)": "Next account's CAC (R$)", "ROAS 12 meses": "12-month ROAS",
+    "ROAS marginal": "Marginal ROAS", "Volta do próximo R$ 1 (LTV)": "Return on next R$ 1 (LTV)",
+    "Previsto (contas)": "Forecast (accounts)", "Realizado (contas)": "Actual (accounts)", "Desvio (%)": "Gap (%)",
+    "CAC previsto (R$)": "Forecast CAC (R$)", "CAC realizado (R$)": "Actual CAC (R$)",
+    "Hipótese": "Hypothesis", "CAC da mudança (R$)": "CAC of the change (R$)", "Risco": "Risk",
     "Penalização": "Penalty", "Erro da curva vs. curva verdadeira (%)": "Curve error vs. true curve (%)",
     "MAPE teste médio (%)": "Avg test MAPE (%)",
     "Menor erro (semanas)": "Lowest error (weeks)", "MAPE do menor erro (%)": "Lowest-error MAPE (%)",
@@ -309,12 +314,12 @@ st.caption(L("Como o Ícaro do mito, que subiu perto demais do sol: a partir de 
              "Like Icarus in the myth, who flew too close to the sun: past a certain point, more budget only melts "
              "the return."))
 
-_t = st.tabs([L("Curvas", "Curves"), L("Saturação", "Saturation"), L("Simulador de verba", "Budget simulator"),
-              L("Dados", "Data"), L("Como o modelo funciona", "How the model works"), L("Glossário", "Glossary")])
-abas = [_t[3], _t[0], _t[1], _t[2], _t[4], _t[5]]   # abas[0] = Dados, abas[1] = Curvas, ... (ordem do código)
+_t = st.tabs([L("Curvas", "Curves"), L("Saturação", "Saturation"), L("Performance de mídia", "Media performance"), L("Calculadora de verba", "Budget calculator"),
+              L("Plano do ano e testes", "Annual plan & tests"), L("Dados", "Data"), L("Como o modelo funciona", "How the model works"), L("Glossário", "Glossary")])
+abas = [_t[5], _t[0], _t[1], _t[3], _t[6], _t[7], _t[4], _t[2]]   # abas[0] = Dados, abas[1] = Curvas, ... (ordem do código)
 
 # ================================================================== DADOS (exploratória)
-MIDIA_COR = {"Google": "#2a78d6", "Meta": "#eb6834", "TikTok": "#1baf7a"}   # categórico fixo, por entidade
+MIDIA_COR = {"Google": "#2a78d6", "Meta": "#eb6834", "TikTok": "#1baf7a", "YouTube": "#8a5cd6", "LinkedIn": "#d6a21e"}   # categórico fixo, por entidade
 
 with abas[0]:
     base = df[df.campanha.isin(escolhidas)].copy()
@@ -564,14 +569,14 @@ with abas[1]:
         '(teste), cinza = semanas fora da janela escolhida. A <b>linha azul-clara</b> é a curva de avaliação, '
         'treinada sem o teste — é dela que saem os MAPEs. A <b>linha escura</b> é a curva final, reajustada com '
         'a mesma janela até a semana mais recente (incluindo o teste): é ela que decide se a campanha está '
-        'saturada e alimenta o simulador. A linha pontilhada é a curva além do maior gasto já '
+        'saturada e alimenta a calculadora de verba. A linha pontilhada é a curva além do maior gasto já '
         'testado — ali é chute do modelo. A ⭐ é o gasto de hoje (média das últimas 4 semanas) e a faixa vermelha começa '
         'no gasto de saturação.',
         'Each dot is a week. Blue = weeks used for training, orange = the last 8 weeks (test), grey = weeks '
         'outside the chosen window. The <b>light-blue line</b> is the evaluation curve, trained without the '
         'test — the MAPEs come from it. The <b>dark line</b> is the final curve, refitted with the same window '
         'up to the most recent week (including the test): it decides whether the campaign is saturated and feeds '
-        'the simulator. The dotted line is the curve beyond the highest spend ever tested — there it\'s the '
+        'the budget calculator. The dotted line is the curve beyond the highest spend ever tested — there it\'s the '
         'model guessing. The ⭐ is today\'s spend (average of the last 4 weeks) and the red band starts at the '
         'saturation spend.') + '</div>', unsafe_allow_html=True)
 
@@ -686,88 +691,457 @@ with abas[2]:
         f2.update_yaxes(title=L("CAC marginal (R$)", "Marginal CAC (R$)"), range=[0, cac_lim * 3], **EIXO)
         st.plotly_chart(f2, width="stretch")
 
-# ================================================================== SIMULADOR
+# ================================================================== CALCULADORA DE VERBA
+def md(t):
+    """Escapa o cifrão, que no markdown do Streamlit viraria fórmula."""
+    return t.replace("$", "\\$")
+
+
+def reais(v, casas=0):
+    return f"R$ {br(v, casas)}"
+
+
+def vezes(v, casas=2):
+    return f"{br(v, casas)}×"
+
+
+camps = list(ajustes.keys())
+lista_aj = [ajustes[c] for c in camps]
+hoje = np.array([atual(c)[0] for c in camps])
+teto = np.array([x_max_campanha(c) * 1.3 for c in camps])
+total_hoje = float(hoje.sum())
+mes_plano = (ULT + pd.Timedelta(days=7)).to_period("M")
+SEM_MES = mes_plano.days_in_month / 7
+MESES = i18n.MESES_EN if EN else i18n.MESES_PT
+
+
+@st.cache_data
+def fronteira(campanhas: tuple, lam: float, jan_max: int, pesos: tuple, piso: tuple, ltv: tuple, rec: tuple, marg: tuple):
+    ajs = ajustar(campanhas, lam, jan_max)
+    return P.fronteira([ajs[c] for c in campanhas], np.array(pesos), teto, np.array(piso), np.array(ltv),
+                       np.array(rec), np.array(marg))
+
+
 with abas[3]:
-    st.markdown(L('### Simulador de verba <span class="selo">acréscimo desta versão</span>',
-                  '### Budget simulator <span class="selo">added in this version</span>'), unsafe_allow_html=True)
+    st.markdown(L("### Calculadora de verba do mês", "### Monthly budget calculator"))
     st.markdown('<div class="caixa">' + L(
-        'Não existia no projeto original. Dado um orçamento semanal, '
-        'distribui a verba entre as campanhas selecionadas para trazer o máximo de contas abertas, '
-        'usando as curvas ajustadas. Cada campanha pode ir no máximo até <b>30% acima do maior gasto que '
-        'ela já teve</b> — além disso a curva é extrapolação e o modelo não merece tanta confiança.',
-        "It didn't exist in the original project. Given a weekly budget, it splits the money across the selected "
-        "campaigns to bring in as many accounts as possible, using the fitted curves. Each campaign can go at most "
-        "<b>30% above the highest spend it has ever had</b> — beyond that the curve is extrapolation and the model "
-        "doesn't deserve that much trust.") + '</div>', unsafe_allow_html=True)
-    camps = list(ajustes.keys())
-    hoje = np.array([atual(c)[0] for c in camps])
-    teto = np.array([x_max_campanha(c) * 1.3 for c in camps])
-    total_hoje = float(hoje.sum())
-    orc = st.slider(L("Orçamento semanal total (R$ mil)", "Total weekly budget (R$ K)"),
-                    int(total_hoje * 0.5), int(min(total_hoje * 1.6, teto.sum())),
-                    int(round(total_hoje)), 5,
-                    help=L(f"Hoje (média das últimas 4 semanas) o gasto somado é de {brl(total_hoje)} por semana.",
-                           f"Today (average of the last 4 weeks) combined spend is {brl(total_hoje)} per week."))
-    manter_min = st.checkbox(L("Não zerar nenhuma campanha (mínimo de 30% do gasto de hoje)",
-                               "Don't zero out any campaign (minimum of 30% of today's spend)"), value=True)
-    piso = hoje * 0.3 if manter_min else None
+        "Você diz <b>quanto a área tem para investir no mês</b> e ela responde quanto pôr em cada campanha, quantas "
+        "contas isso traz e se a conta fecha (CAC, ROAS, LTV:CAC). No projeto original isso era uma planilha ligada "
+        "às curvas; aqui ela roda direto no app.",
+        "You enter <b>how much the team has to spend this month</b> and it answers how much to put in each campaign, "
+        "how many accounts that brings and whether it pays off (CAC, ROAS, LTV:CAC). In the original project this was "
+        "a spreadsheet fed by the curves; here it runs right in the app.") + '</div>', unsafe_allow_html=True)
 
-    x_opt = M.alocar_verba([ajustes[c] for c in camps], orc, teto, piso)
-    ass_hoje = sum(float(ajustes[c].prever(g)) for c, g in zip(camps, hoje))
-    ass_mesma_prop = sum(float(ajustes[c].prever(g * orc / total_hoje)) for c, g in zip(camps, hoje))
-    ass_opt = sum(float(ajustes[c].prever(g)) for c, g in zip(camps, x_opt))
+    e1, e2 = st.columns([1, 1])
+    with e2:
+        objetivo = st.radio(L("O que buscar com a verba", "What to aim for with the budget"), ["valor", "contas"],
+                            format_func=lambda k: {"valor": L("Mais valor (LTV)", "Most value (LTV)"),
+                                                   "contas": L("Mais contas", "Most accounts")}[k],
+                            horizontal=True,
+                            help=L("Mais valor: prefere contas que rendem mais ao longo da vida, mesmo que venham menos. "
+                                   "Mais contas: conta é conta, não importa o produto.",
+                                   "Most value: prefers accounts that earn more over their lifetime, even if fewer. "
+                                   "Most accounts: every account counts the same, whatever the product."))
+        manter_min = st.checkbox(L("Manter no mínimo 30% do gasto de hoje",
+                                   "Keep at least 30% of today's spend"), value=True)
+    piso = hoje * 0.3 if manter_min else np.zeros(len(camps))
+    v_min = int(np.ceil(max(piso.sum(), teto.sum() * 0.05) * SEM_MES))
+    v_max = int(np.floor(teto.sum() * SEM_MES))
+    with e1:
+        orc_mes = st.number_input(
+            L(f"Verba total de {MESES[mes_plano.month - 1]}/{mes_plano.year} (R$ mil)",
+              f"Total budget for {MESES[mes_plano.month - 1]} {mes_plano.year} (R$ K)"),
+            min_value=v_min, max_value=v_max, value=int(np.clip(round(total_hoje * SEM_MES), v_min, v_max)), step=50,
+            help=L(f"Começa no ritmo das últimas 4 semanas ({brl(total_hoje)} por semana).",
+                   f"Starts at the pace of the last 4 weeks ({brl(total_hoje)} per week)."))
+        meta = st.number_input(L("Meta de contas no mês (opcional)", "Target accounts for the month (optional)"),
+                               min_value=0, value=0, step=500)
 
-    gasto_ = L("Gasto", "Spend")
-    cac_ = L("CAC médio", "avg CAC")
-    m1, m2, m3 = st.columns(3)
-    with m1:
-        st.metric(L("Hoje · contas abertas/semana", "Today · accounts opened/week"), br(ass_hoje),
-                  help=L("Gasto médio das últimas 4 semanas, pela curva.",
-                         "Average spend of the last 4 weeks, through the curve."))
-        st.caption(f"{gasto_} {brl(total_hoje)} · {cac_} R$ {br(total_hoje * 1000 / ass_hoje)}".replace("$", "\\$"))
-    with m2:
-        st.metric(L("Orçamento escolhido, divisão de hoje", "Chosen budget, today's split"), br(ass_mesma_prop),
-                  help=L("Orçamento do slider distribuído na mesma proporção de hoje.",
-                         "The slider's budget split in the same proportion as today."))
-        st.caption(f"{gasto_} {brl(orc)} · {cac_} R$ {br(orc * 1000 / ass_mesma_prop)}".replace("$", "\\$"))
-    with m3:
-        st.metric(L("Orçamento escolhido, divisão sugerida", "Chosen budget, suggested split"), br(ass_opt),
-                  f"{'+' if ass_opt >= ass_mesma_prop else ''}{br((ass_opt / ass_mesma_prop - 1) * 100, 1)}% "
-                  f"{L('vs. divisão de hoje', 'vs. today’s split')}")
-        st.caption(f"{gasto_} {brl(orc)} · {cac_} R$ {br(orc * 1000 / ass_opt)}".replace("$", "\\$"))
+    with st.expander(L("Quanto vale uma conta (premissas de LTV, dá para editar)",
+                       "What an account is worth (LTV assumptions, editable)")):
+        C_REC, C_MAR, C_VID = (L("Receita por mês (R$)", "Revenue per month (R$)"), L("Margem (%)", "Margin (%)"),
+                               L("Tempo de vida (meses)", "Lifetime (months)"))
+        tipos = sorted({c.split(" | ")[1] for c in camps})
+        prem0 = pd.DataFrame([P.PREMISSAS[t] for t in tipos], columns=[C_REC, C_MAR, C_VID],
+                             index=pd.Index([V(t) for t in tipos], name=L("Produto", "Product")))
+        prem = st.data_editor(prem0, width="stretch", key=f"premissas_{i18n.idioma()}", column_config={
+            C_REC: st.column_config.NumberColumn(min_value=1.0, max_value=5000.0, format="%.0f", required=True),
+            C_MAR: st.column_config.NumberColumn(min_value=1.0, max_value=100.0, format="%.0f", required=True),
+            C_VID: st.column_config.NumberColumn(min_value=1, max_value=240, format="%d", required=True)})
+        st.caption(L("LTV = receita por mês × margem × tempo de vida. São valores inventados para o exemplo, sem desconto "
+                     "de dinheiro no tempo. Com dado real, o LTV viria de um modelo, como o da Cassandra.",
+                     "LTV = revenue per month × margin × lifetime. These are made-up example values, with no discounting. "
+                     "With real data, LTV would come from a model, like the one in Cassandra."))
+    valor = {t: P.valor_por_conta(*prem.loc[V(t)]) for t in tipos}
+    ltv, rec12, marg_mes = (np.array([valor[c.split(" | ")[1]][k] for c in camps])
+                            for k in ("ltv", "receita_12m", "margem_mes"))
+    pesos = ltv if objetivo == "valor" else np.ones(len(camps))
 
-    ordem = np.argsort(-(x_opt - hoje * orc / total_hoje))
-    camps_o = [nome(camps[i]) for i in ordem]
+    orc = orc_mes / SEM_MES
+    x_opt = M.alocar_verba(lista_aj, orc, teto, piso, pesos=pesos)
+    x_prop = hoje * orc / total_hoje
+    prever = lambda x: np.array([float(a.prever(v)) for a, v in zip(lista_aj, x)])
+    n_opt, n_prop = prever(x_opt), prever(x_prop)
+    r_opt = P.resumo(x_opt, n_opt, ltv, rec12, marg_mes)
+    r_prop = P.resumo(x_prop, n_prop, ltv, rec12, marg_mes)
+    FR = fronteira(tuple(camps), lam, jan_max, tuple(pesos), tuple(piso), tuple(ltv), tuple(rec12), tuple(marg_mes))
+
+    def dif(k, casas=1):
+        d = (r_opt[k] / r_prop[k] - 1) * 100
+        return f"{br(d, casas)}%" if round(d, casas) != 0 else None
+
+    st.markdown(L("#### O que essa verba traz", "#### What this budget brings"))
+    vs = L("A variação compara com gastar a mesma verba na divisão de hoje.",
+           "The change compares with spending the same budget on today's split.")
+    k = st.columns(4)
+    k[0].metric(L("Contas no mês", "Accounts in the month"), br(r_opt["contas"] * SEM_MES), dif("contas"), help=vs)
+    k[1].metric(L("CAC", "CAC"), reais(r_opt["cac"]), dif("cac"), delta_color="inverse",
+                help=L("Verba ÷ contas novas. ", "Budget ÷ new accounts. ") + vs)
+    k[2].metric(L("ROAS ponderado (12 meses)", "Blended ROAS (12 months)"), vezes(r_opt["roas"]), dif("roas"),
+                help=L("Receita de 12 meses de todas as contas ÷ verba total. Campanha grande pesa mais. ",
+                       "12-month revenue from all accounts ÷ total budget. Bigger campaigns weigh more. ") + vs)
+    k[3].metric("LTV:CAC", vezes(r_opt["ltv_cac"]), dif("ltv_cac"),
+                help=L("Quantas vezes o valor da conta paga o custo dela. No mercado, 3 é uma referência comum. ",
+                       "How many times an account's value covers its cost. 3 is a common market rule of thumb. ") + vs)
+    k = st.columns(4)
+    k[0].metric(L("LTV médio por conta", "Average LTV per account"), reais(r_opt["ltv_medio"]), dif("ltv_medio"), help=vs)
+    k[1].metric(L("Tempo para se pagar", "Payback"), f"{br(r_opt['payback'], 1)} {L('meses', 'months')}", dif("payback"),
+                delta_color="inverse", help=L("Meses de margem até cobrir o CAC. ", "Months of margin to cover CAC. ") + vs)
+    k[2].metric(L("LTV menos verba", "LTV minus budget"), brl(r_opt["resultado_mil"] * SEM_MES), dif("resultado_mil"),
+                help=L("O que sobra do valor das contas depois de pagar a mídia. ",
+                       "What's left of the accounts' value after paying for media. ") + vs)
+    k[3].metric(L("ROAS médio simples", "Simple average ROAS"), vezes(r_opt["roas_simples"]),
+                help=L("Média do ROAS das campanhas, todas com o mesmo peso. Fica ao lado do ponderado para comparar: "
+                       "campanha pequena com ROAS alto infla a média simples.",
+                       "Average of the campaigns' ROAS, all with equal weight. It sits next to the blended one for "
+                       "comparison: a small campaign with high ROAS inflates the simple average."))
+
+    lim = P.limite_que_se_paga(FR)
+    if lim is not None and orc > lim * 1.02:
+        st.warning(md(L(f"**Nem toda essa verba se paga.** Acima de cerca de {brl(lim * SEM_MES)} no mês, cada real a mais "
+                        f"volta como menos de R$ 1 de LTV. São uns {brl((orc - lim) * SEM_MES)} que valem mais guardados "
+                        "ou num canal novo em teste.",
+                        f"**Not all of this budget pays off.** Above roughly {brl(lim * SEM_MES)} in the month, each extra "
+                        f"real returns less than R$ 1 of LTV. That's about {brl((orc - lim) * SEM_MES)} better saved or "
+                        "put into testing a new channel.")), icon="⚠️")
+    else:
+        ate = md(L(f" Dá para ir até cerca de {brl(lim * SEM_MES)} no mês antes de o próximo real parar de se pagar.",
+                   f" You can go up to roughly {brl(lim * SEM_MES)} in the month before the next real stops paying off."
+                   )) if lim else ""
+        st.success(L("**A verba inteira se paga** pelo LTV.", "**The whole budget pays off** on LTV.") + ate, icon="✅")
+    if meta:
+        nec = P.gasto_para_meta(FR, meta / SEM_MES)
+        if nec is None:
+            st.error(L(f"**A meta de {br(meta)} contas não cabe nessas campanhas**, nem com todas no limite de gasto. "
+                       "Precisa de canal novo ou de meta menor.",
+                       f"**The {br(meta)}-account target doesn't fit these campaigns**, even with all of them at the "
+                       "spending cap. It takes a new channel or a lower target."), icon="🎯")
+        else:
+            d = nec - orc
+            txt = (L(f"faltam {brl(d * SEM_MES)}", f"{brl(d * SEM_MES)} short") if d > 0 else
+                   L(f"sobram {brl(-d * SEM_MES)}", f"{brl(-d * SEM_MES)} to spare"))
+            st.info(md(L(f"**Para {br(meta)} contas** a verba precisa ser de cerca de {brl(nec * SEM_MES)}: {txt}.",
+                         f"**For {br(meta)} accounts** the budget needs to be about {brl(nec * SEM_MES)}: {txt}.")),
+                    icon="🎯")
+
+    # ---------------- quanto pôr em cada campanha
+    st.markdown(L("#### Quanto pôr em cada campanha", "#### How much to put in each campaign"))
+    maior = np.array([x_max_campanha(c) for c in camps])
+    var = x_opt / hoje - 1
+    marg_opt = np.array([float(a.marginal(v)) for a, v in zip(lista_aj, x_opt)])
+    ret_marg = marg_opt * ltv / 1000
+    acao = [L("▲ Aumentar", "▲ Increase") if v > 0.1 else (L("▼ Reduzir", "▼ Reduce") if v < -0.1 else
+            L("● Manter", "● Keep")) for v in var]
+    fora = x_opt > maior * 1.001
+    tab_plano = pd.DataFrame({
+        "Campanha": [nome(c) for c in camps], "O que fazer": acao,
+        "Hoje (R$ mil/mês)": hoje * SEM_MES, "Plano (R$ mil/mês)": x_opt * SEM_MES, "Variação (%)": var * 100,
+        "Contas no mês": n_opt * SEM_MES, "CAC (R$)": x_opt * 1000 / np.maximum(n_opt, 1e-9),
+        "CAC da próxima conta (R$)": 1000 / np.maximum(marg_opt, 1e-9), "LTV (R$)": ltv,
+        "LTV:CAC": n_opt * ltv / np.maximum(x_opt * 1000, 1e-9),
+        "ROAS 12 meses": n_opt * rec12 / np.maximum(x_opt * 1000, 1e-9),
+        "ROAS marginal": marg_opt * rec12 / 1000, "Volta do próximo R$ 1 (LTV)": ret_marg,
+    })
+    # sem gasto não existe CAC nem ROAS: fica vazio
+    tab_plano.loc[x_opt < 0.05, ["CAC (R$)", "CAC da próxima conta (R$)", "LTV:CAC", "ROAS 12 meses", "ROAS marginal",
+                                 "Volta do próximo R$ 1 (LTV)"]] = np.nan
+    ordem = np.argsort(-(x_opt - hoje))
+    casas = {"Variação (%)": "%+.0f", "LTV:CAC": "%.2f", "ROAS 12 meses": "%.2f", "ROAS marginal": "%.2f",
+             "Volta do próximo R$ 1 (LTV)": "%.2f"}
     fig = go.Figure()
-    fig.add_bar(y=camps_o, x=(hoje * orc / total_hoje)[ordem], orientation="h",
-                name=L("Divisão de hoje (escalada)", "Today's split (scaled)"), marker_color=CINZA,
-                hovertemplate="%{y}<br>" + L("Divisão de hoje: R$ %{x:.1f} mil", "Today's split: R$ %{x:.1f}K")
-                              + "<extra></extra>")
-    fig.add_bar(y=camps_o, x=x_opt[ordem], orientation="h", name=L("Divisão sugerida", "Suggested split"),
-                marker_color=AZUL,
-                hovertemplate="%{y}<br>" + L("Sugerido: R$ %{x:.1f} mil", "Suggested: R$ %{x:.1f}K") + "<extra></extra>")
-    fig.update_layout(**{**LAYOUT, "height": 120 + 46 * len(camps), "legend": dict(orientation="h", y=1.02, yanchor="bottom", x=0)},
-                      barmode="group", bargap=0.3, bargroupgap=0.08)
-    fig.update_xaxes(title=X_GASTO, **EIXO)
+    camps_o = [nome(camps[i]) for i in ordem]
+    fig.add_bar(y=camps_o, x=(hoje * SEM_MES)[ordem], orientation="h", name=L("Hoje", "Today"), marker_color=CINZA,
+                hovertemplate="%{y}<br>" + L("Hoje: R$ %{x:.0f} mil", "Today: R$ %{x:.0f}K") + "<extra></extra>")
+    fig.add_bar(y=camps_o, x=(x_opt * SEM_MES)[ordem], orientation="h", name=L("Plano", "Plan"), marker_color=AZUL,
+                hovertemplate="%{y}<br>" + L("Plano: R$ %{x:.0f} mil", "Plan: R$ %{x:.0f}K") + "<extra></extra>")
+    lay(fig, height=130 + 42 * len(camps), margin=dict(l=10, r=10, t=40, b=10), barmode="group", bargap=0.3,
+        bargroupgap=0.08, legend=dict(orientation="h", y=1.01, yanchor="bottom", x=0))
+    fig.update_xaxes(title=L("R$ mil no mês", "R$ K in the month"), **EIXO)
     fig.update_yaxes(autorange="reversed", **{**EIXO, "showgrid": False})
     st.plotly_chart(fig, width="stretch")
+    vista_plano = tab_plano.iloc[ordem].rename(columns=T)
+    st.dataframe(vista_plano, hide_index=True, width="stretch", column_config={
+        T(c): st.column_config.NumberColumn(format=casas.get(c, "%.0f")) for c in tab_plano.columns[2:]})
+    st.caption(md(L("“Volta do próximo R$ 1” abaixo de 1: o próximo real nessa campanha não se paga. Se ela segue no plano, é "
+                    "pelo mínimo de 30% ou porque a verba informada passa do que as campanhas aguentam. Cada campanha vai no "
+                    "máximo até 30% acima do maior gasto que já teve.",
+                    "“Return on the next R$ 1” below 1: the next real in that campaign doesn't pay off. If it's still in the "
+                    "plan, it's because of the 30% minimum or because the budget exceeds what the campaigns can take. Each "
+                    "campaign goes at most 30% above the highest spend it has had.")))
+    st.download_button(L("Baixar o plano do mês (CSV)", "Download the monthly plan (CSV)"),
+                       vista_plano.round(2).to_csv(index=False, **CSV).encode("utf-8-sig"), "icaro_plano_mes.csv", "text/csv")
 
-    sim = pd.DataFrame({
-        "Campanha": [nome(c) for c in camps],
-        "Gasto hoje (R$ mil)": hoje.round(1),
-        "Sugerido (R$ mil)": x_opt.round(1),
-        "Variação (%)": ((x_opt / hoje - 1) * 100).round(0),
-        "Contas hoje": [round(float(ajustes[c].prever(g))) for c, g in zip(camps, hoje)],
-        "Contas no sugerido": [round(float(ajustes[c].prever(g))) for c, g in zip(camps, x_opt)],
-        "CAC marginal no sugerido (R$)": [round(1000 / float(ajustes[c].marginal(g))) for c, g in zip(camps, x_opt)],
-    })
-    st.dataframe(sim.rename(columns=T), hide_index=True, width="stretch")
-    st.caption(L("Na divisão ótima, o CAC marginal tende a ficar parecido entre as campanhas que não bateram no teto "
-                 "nem no piso: se uma estivesse trazendo a próxima conta mais barata, valeria mover verba para ela. "
-                 "Isso é estimativa do modelo — mudança grande de verba pede teste antes.",
-                 "In the optimal split, marginal CAC tends to even out across the campaigns that didn't hit the "
-                 "ceiling or the floor: if one were bringing the next account in cheaper, it would pay to move budget "
-                 "to it. This is a model estimate — a big budget change calls for a test first."))
+    # ---------------- até onde vale subir a verba
+    st.markdown(L("#### Até onde vale subir a verba", "#### How far it pays to raise the budget"))
+    fv = go.Figure()
+    fv.add_scatter(x=FR.gasto_mil * SEM_MES, y=FR.retorno_marginal, mode="lines",
+                   line=dict(color=AZUL_ESC, width=2.5),
+                   hovertemplate=L("Verba: R$ %{x:,.0f} mil<br>Próximo R$ 1 volta como R$ %{y:.2f}",
+                                   "Budget: R$ %{x:,.0f}K<br>Next R$ 1 returns R$ %{y:.2f}") + "<extra></extra>")
+    fv.add_hline(y=1, line=dict(color=STATUS["passou"][0], width=1.5, dash="dash"),
+                 annotation_text=L("abaixo daqui não se paga", "below this it doesn't pay off"),
+                 annotation_position="bottom left")
+    fv.add_vline(x=orc_mes, line=dict(color="#f2b233", width=2),
+                 annotation_text=L("sua verba", "your budget"), annotation_position="top right")
+    lay(fv, height=330, showlegend=False, margin=dict(l=10, r=10, t=40, b=10))
+    fv.update_xaxes(title=L("Verba do mês (R$ mil)", "Monthly budget (R$ K)"), **EIXO)
+    fv.update_yaxes(title=L("LTV por R$ 1 a mais", "LTV per extra R$ 1"), rangemode="tozero", **EIXO)
+    st.plotly_chart(fv, width="stretch")
+
+# ================================================================== PERFORMANCE DE MÍDIA
+def funil(d):
+    """Métricas de mídia de um recorte já somado (gasto em R$ mil)."""
+    g = d.gasto_mil * 1000
+    return dict(cpm=g / d.impressoes * 1000, ctr=d.cliques / d.impressoes * 100, cpc=g / d.cliques,
+                conv=d.contas_abertas / d.cliques * 100, cac=g / d.contas_abertas)
+
+
+SOMAR = ["gasto_mil", "impressoes", "cliques", "contas_abertas"]
+with abas[7]:
+    st.markdown(L("### Performance de mídia", "### Media performance"))
+    st.markdown(L("O caminho do real investido até a conta aberta: **impressão → clique → conta**.",
+                  "The path from the real invested to the account opened: **impression → click → account**."))
+    f1, f2 = st.columns([1, 2])
+    with f1:
+        n_sem = st.selectbox(L("Período", "Period"), [4, 8, 13, 26],
+                             format_func=lambda n: L(f"Últimas {n} semanas", f"Last {n} weeks"),
+                             help=L("Sempre comparado com o mesmo número de semanas logo antes.",
+                                    "Always compared with the same number of weeks right before."))
+    with f2:
+        foco = st.selectbox(L("Campanha", "Campaign"), [""] + list(ajustes), key="perf_camp",
+                            format_func=lambda c: nome(c) if c else L("Todas as escolhidas", "All selected"))
+    sel = df[df.campanha.isin([foco] if foco else list(ajustes))]
+    sems = np.sort(df.semana.unique())
+    agora, antes = sel[sel.semana.isin(sems[-n_sem:])], sel[sel.semana.isin(sems[-2 * n_sem:-n_sem])]
+    sa, sb = agora[SOMAR].sum(), antes[SOMAR].sum()
+    fa_, fb_ = funil(sa), funil(sb)
+    pct = lambda a, b: f"{br((a / b - 1) * 100, 1)}%"
+    k = st.columns(4)
+    k[0].metric(L("Investimento", "Spend"), brl(sa.gasto_mil), pct(sa.gasto_mil, sb.gasto_mil), delta_color="off")
+    k[1].metric(L("Impressões", "Impressions"), f"{br(sa.impressoes / 1e6, 1)} {L('mi', 'M')}", pct(sa.impressoes, sb.impressoes))
+    k[2].metric(L("Cliques", "Clicks"), f"{br(sa.cliques / 1e3, 1)}{MIL}", pct(sa.cliques, sb.cliques))
+    k[3].metric(L("Contas abertas", "Accounts opened"), br(sa.contas_abertas), pct(sa.contas_abertas, sb.contas_abertas))
+    k = st.columns(5)
+    for col, (ch, rotulo, txt, inv, aj_) in zip(k, [
+        ("cpm", "CPM", reais(fa_["cpm"], 2), True, L("Custo de mil impressões.", "Cost per thousand impressions.")),
+        ("ctr", "CTR", f"{br(fa_['ctr'], 2)}%", False, L("De cada 100 impressões, quantas viram clique.",
+                                                       "Out of 100 impressions, how many become a click.")),
+        ("cpc", "CPC", reais(fa_["cpc"], 2), True, L("Custo de cada clique.", "Cost per click.")),
+        ("conv", L("Conversão", "Conversion"), f"{br(fa_['conv'], 2)}%", False,
+         L("De cada 100 cliques, quantos viram conta aberta.", "Out of 100 clicks, how many become an account.")),
+        ("cac", "CAC", reais(fa_["cac"]), True, L("Custo de cada conta aberta.", "Cost per account opened."))]):
+        col.metric(rotulo, txt, pct(fa_[ch], fb_[ch]), delta_color="inverse" if inv else "normal", help=aj_)
+
+    # ---------------- por que o CAC mudou
+    st.markdown(L("#### Por que o CAC mudou", "#### Why CAC changed"))
+    # CAC = CPM ÷ (1000 × CTR × conversão). Com média logarítmica, as três partes somam exatamente a variação.
+    dc = fa_["cac"] - fb_["cac"]
+    ml = fa_["cac"] if abs(dc) < 1e-9 else dc / np.log(fa_["cac"] / fb_["cac"])
+    partes = {"cpm": ml * np.log(fa_["cpm"] / fb_["cpm"]), "ctr": -ml * np.log(fa_["ctr"] / fb_["ctr"]),
+              "conv": -ml * np.log(fa_["conv"] / fb_["conv"])}
+    rotp = {"cpm": L("Preço da mídia (CPM)", "Media price (CPM)"), "ctr": L("Anúncio (CTR)", "Ad (CTR)"),
+            "conv": L("Depois do clique (conversão)", "After the click (conversion)")}
+    fw = go.Figure(go.Waterfall(
+        x=[L("CAC antes", "CAC before"), *[rotp[p] for p in partes], L("CAC agora", "CAC now")],
+        y=[fb_["cac"], *partes.values(), 0], measure=["absolute", "relative", "relative", "relative", "total"],
+        text=[reais(fb_["cac"]), *[("+" if v >= 0 else "−") + reais(abs(v), 1) for v in partes.values()], reais(fa_["cac"])],
+        textposition="outside", increasing_marker_color=STATUS["passou"][0], decreasing_marker_color=STATUS["espaço"][0],
+        totals_marker_color=AZUL, connector_line_color="rgba(128,128,128,0.4)", hoverinfo="skip"))
+    pts = np.cumsum([fb_["cac"], *partes.values()])
+    folga = max(np.ptp(pts), fa_["cac"] * 0.02)
+    lay(fw, height=340, showlegend=False, margin=dict(l=10, r=10, t=20, b=10))
+    fw.update_yaxes(title="R$", range=[max(pts.min() - folga * 1.2, 0), pts.max() + folga * 0.6], **EIXO)
+    st.plotly_chart(fw, width="stretch")
+    dica = {
+        ("cpm", 1): L("O leilão ficou mais caro. Vale olhar público, horário e concorrência.",
+                      "The auction got pricier. Worth checking audience, scheduling and competition."),
+        ("ctr", 1): L("Menos gente clica no anúncio. Costuma ser criativo cansado ou público repetido.",
+                      "Fewer people click the ad. Usually tired creative or an overexposed audience."),
+        ("conv", 1): L("O clique vem, mas não vira conta. Vale olhar página, oferta e cadastro.",
+                       "Clicks come in but don't become accounts. Worth checking landing page, offer and sign-up."),
+        ("cpm", -1): L("O leilão ficou mais barato.", "The auction got cheaper."),
+        ("ctr", -1): L("O anúncio está chamando mais clique.", "The ad is drawing more clicks."),
+        ("conv", -1): L("O clique está virando conta com mais frequência.", "Clicks are turning into accounts more often."),
+    }
+    if abs(fa_["cac"] / fb_["cac"] - 1) < 0.02:
+        st.info(L("**O CAC praticamente não mudou** entre os dois períodos.", "**CAC barely changed** between the two periods."))
+    else:
+        sinal = 1 if dc > 0 else -1
+        vilao = max(partes, key=lambda p: partes[p] * sinal)
+        frase = L(f"**O CAC {'subiu' if sinal > 0 else 'caiu'} {reais(abs(dc))}** e o que mais pesou foi "
+                  f"**{rotp[vilao]}**. ",
+                  f"**CAC went {'up' if sinal > 0 else 'down'} {reais(abs(dc))}** and the biggest driver was "
+                  f"**{rotp[vilao]}**. ")
+        (st.warning if sinal > 0 else st.success)(md(frase + dica[(vilao, sinal)]))
+    st.caption(L("O eixo não começa no zero, para dar para ver as partes. Vermelho encarece, verde barateia.",
+                 "The axis doesn't start at zero, so the parts are visible. Red adds cost, green reduces it."))
+
+    # ---------------- comparar mídias e campanhas
+    st.markdown(L("#### Mídias e campanhas lado a lado", "#### Channels and campaigns side by side"))
+    por = st.radio(L("Ver por", "View by"), ["midia", "campanha"], horizontal=True, key="perf_por",
+                   format_func=lambda v: {"midia": L("Mídia", "Channel"), "campanha": L("Campanha", "Campaign")}[v])
+    tb = df[df.campanha.isin(list(ajustes)) & df.semana.isin(sems[-n_sem:])].groupby(por)[SOMAR].sum()
+    tb = tb.sort_values("gasto_mil", ascending=False)
+    ft = funil(tb)
+    st.dataframe(pd.DataFrame({
+        T("Mídia") if por == "midia" else T("Campanha"): [nome(i) for i in tb.index],
+        T("Investimento (R$ mil)"): tb.gasto_mil.values, L("Impressões (mil)", "Impressions (K)"): tb.impressoes.values / 1000,
+        "CPM (R$)": ft["cpm"].values, "CTR (%)": ft["ctr"].values, "CPC (R$)": ft["cpc"].values,
+        L("Conversão (%)", "Conversion (%)"): ft["conv"].values, T("Contas abertas"): tb.contas_abertas.values,
+        "CAC (R$)": ft["cac"].values}), hide_index=True, width="stretch", column_config={
+            **{c: st.column_config.NumberColumn(format="%.2f") for c in
+               ["CPM (R$)", "CTR (%)", "CPC (R$)", L("Conversão (%)", "Conversion (%)")]},
+            **{c: st.column_config.NumberColumn(format="%.0f") for c in
+               [T("Investimento (R$ mil)"), L("Impressões (mil)", "Impressions (K)"), "CAC (R$)"]}})
+    st.caption(L("CPM e CTR não se comparam direto entre mídias: busca tem CPM alto porque a pessoa já está procurando. "
+                 "Para comparar mídia com mídia, use CAC e LTV:CAC.",
+                 "CPM and CTR don't compare directly across channels: search has a high CPM because people are already "
+                 "looking. To compare channels, use CAC and LTV:CAC."))
+
+# ================================================================== PLANO DO ANO E ACOMPANHAMENTO
+with abas[6]:
+    st.markdown(L("### Plano do ano", "### Annual plan"))
+    st.markdown(L("A verba do ano dividida pelos meses. Em cada mês a divisão entre campanhas é a melhor para aquele valor, "
+                  "com as mesmas regras da calculadora.",
+                  "The year's budget split across the months. In each month the split across campaigns is the best one for "
+                  "that amount, under the same rules as the calculator."))
+    meses = pd.period_range(mes_plano, periods=12, freq="M")
+    rot = [f"{MESES[m.month - 1]}/{str(m.year)[2:]}" for m in meses]
+    a1, a2 = st.columns([1, 2])
+    with a1:
+        orc_ano = st.number_input(L("Verba do ano (R$ mil)", "Annual budget (R$ K)"), min_value=v_min * 12,
+                                  max_value=v_max * 12, value=int(orc_mes * 12), step=500)
+    PESO = L("Peso do mês", "Month weight")
+    with a2:
+        pes = st.data_editor(pd.DataFrame([[130 if m.month == 11 else 100 for m in meses]], columns=rot, index=[PESO]),
+                             width="stretch", key=f"pesos_{i18n.idioma()}")
+    st.caption(L("100 = mês normal. Novembro começa em 130 por causa da Black Friday; mude como quiser.",
+                 "100 = a normal month. November starts at 130 because of Black Friday; change it as you like."))
+    w = np.maximum(pes.iloc[0].fillna(0).to_numpy(float), 0)
+    if w.sum() == 0:
+        w = np.ones(12)
+    sem = np.array([m.days_in_month / 7 for m in meses])
+    w = w * sem    # mês mais curto recebe menos, no mesmo ritmo semanal
+    pedido = orc_ano * w / w.sum()
+    semanal = np.clip(pedido / sem, FR.gasto_mil.min(), FR.gasto_mil.max())
+    pega = lambda col: np.interp(semanal, FR.gasto_mil, FR[col]) * sem
+    ano = pd.DataFrame({"mes": rot, "verba": semanal * sem, "contas": pega("contas"), "receita": pega("receita"),
+                        "valor": pega("valor"), "retorno": np.interp(semanal, FR.gasto_mil, FR.retorno_marginal)})
+    tot = ano[["verba", "contas", "receita", "valor"]].sum()
+    k = st.columns(4)
+    k[0].metric(L("Contas no ano", "Accounts in the year"), br(tot.contas))
+    k[1].metric("CAC", reais(tot.verba * 1000 / tot.contas))
+    k[2].metric(L("ROAS ponderado (12 meses)", "Blended ROAS (12 months)"), vezes(tot.receita / (tot.verba * 1000)))
+    k[3].metric("LTV:CAC", vezes(tot.valor / (tot.verba * 1000)))
+    if abs(tot.verba - orc_ano) > 1:
+        st.warning(md(L(f"Algum mês bateu no mínimo ou no máximo que as campanhas aceitam. O plano usa {brl(tot.verba)} dos "
+                        f"{brl(orc_ano)} informados.",
+                        f"Some month hit the minimum or maximum the campaigns accept. The plan uses {brl(tot.verba)} of the "
+                        f"{brl(orc_ano)} entered.")), icon="⚠️")
+    fa = go.Figure(go.Bar(x=ano.mes, y=ano.verba, marker_color=[AZUL if r >= 1 else LARANJA for r in ano.retorno],
+                          customdata=np.stack([ano.contas, ano.verba * 1000 / ano.contas, ano.retorno], axis=-1),
+                          hovertemplate=L("%{x}<br>Verba: R$ %{y:,.0f} mil<br>Contas: %{customdata[0]:,.0f}<br>"
+                                          "CAC: R$ %{customdata[1]:.0f}<br>Próximo R$ 1 volta como R$ %{customdata[2]:.2f}",
+                                          "%{x}<br>Budget: R$ %{y:,.0f}K<br>Accounts: %{customdata[0]:,.0f}<br>"
+                                          "CAC: R$ %{customdata[1]:.0f}<br>Next R$ 1 returns R$ %{customdata[2]:.2f}")
+                                        + "<extra></extra>"))
+    lay(fa, height=300, showlegend=False, margin=dict(l=10, r=10, t=20, b=10))
+    fa.update_yaxes(title=L("Verba (R$ mil)", "Budget (R$ K)"), **EIXO)
+    fa.update_xaxes(type="category", **{**EIXO, "showgrid": False})
+    st.plotly_chart(fa, width="stretch")
+    st.caption(L("Laranja: mês em que a última fatia da verba não se paga pelo LTV. O plano supõe que as curvas de hoje valem "
+                 "o ano todo e não modela sazonalidade, então serve para dimensionar; o ajuste fino é mês a mês.",
+                 "Orange: a month whose last slice of budget doesn't pay off on LTV. The plan assumes today's curves hold all "
+                 "year and doesn't model seasonality, so use it for sizing; fine-tuning happens month by month."))
+
+    # ---------------- previsto × realizado
+    st.markdown(L("### Previsto × realizado", "### Forecast vs. actual"))
+    st.markdown(L(f"As últimas {M.SEMANAS_TESTE} semanas, previstas por uma curva que **não viu** essas semanas. A verba é a que "
+                  "foi gasta de fato; o que se compara é o número de contas.",
+                  f"The last {M.SEMANAS_TESTE} weeks, predicted by a curve that **never saw** them. The spend is what was "
+                  "actually spent; what's being compared is the number of accounts."))
+    pr = pd.concat([df[(df.campanha == c) & df.semana.isin(a.semanas_teste)].assign(
+        previsto=lambda d, a=a: a.prever_aval(d.gasto_mil)) for c, a in ajustes.items()])
+    ps = pr.groupby("semana")[["gasto_mil", "contas_abertas", "previsto"]].sum().reset_index()
+    t_real, t_prev, t_g = ps.contas_abertas.sum(), ps.previsto.sum(), ps.gasto_mil.sum()
+    k = st.columns(3)
+    k[0].metric(L("Contas previstas", "Forecast accounts"), br(t_prev))
+    k[1].metric(L("Contas realizadas", "Actual accounts"), br(t_real), f"{br((t_real / t_prev - 1) * 100, 1)}%")
+    k[2].metric(L("CAC realizado", "Actual CAC"), reais(t_g * 1000 / t_real),
+                f"{br((t_prev / t_real - 1) * 100, 1)}%", delta_color="inverse",
+                help=L(f"Previsto: {reais(t_g * 1000 / t_prev)}.", f"Forecast: {reais(t_g * 1000 / t_prev)}."))
+    fp = go.Figure()
+    fp.add_scatter(x=ps.semana, y=ps.previsto, mode="lines+markers", name=L("Previsto", "Forecast"),
+                   line=dict(color=CINZA_ESC, width=2, dash="dash"),
+                   hovertemplate=f"%{{x|{DFMT_PLOTLY}}}<br>%{{y:,.0f}}<extra>{L('Previsto', 'Forecast')}</extra>")
+    fp.add_scatter(x=ps.semana, y=ps.contas_abertas, mode="lines+markers", name=L("Realizado", "Actual"),
+                   line=dict(color=AZUL, width=2.5),
+                   hovertemplate=f"%{{x|{DFMT_PLOTLY}}}<br>%{{y:,.0f}}<extra>{L('Realizado', 'Actual')}</extra>")
+    lay(fp, height=320, margin=dict(l=10, r=10, t=40, b=10), legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0))
+    fp.update_xaxes(tickformat=L("%d/%m", "%b %d"), **{**EIXO, "showgrid": False})
+    fp.update_yaxes(title=L("Contas por semana", "Accounts per week"), rangemode="tozero", **EIXO)
+    st.plotly_chart(fp, width="stretch")
+    pc = pr.groupby("campanha")[["gasto_mil", "contas_abertas", "previsto"]].sum()
+    pc["desvio"] = (pc.contas_abertas / pc.previsto - 1) * 100
+    pc = pc.sort_values("desvio")
+    st.dataframe(pd.DataFrame({
+        "Campanha": [nome(c) for c in pc.index], "Previsto (contas)": pc.previsto.values,
+        "Realizado (contas)": pc.contas_abertas.values, "Desvio (%)": pc.desvio.values,
+        "CAC previsto (R$)": (pc.gasto_mil * 1000 / pc.previsto).values,
+        "CAC realizado (R$)": (pc.gasto_mil * 1000 / pc.contas_abertas).values}).rename(columns=T),
+        hide_index=True, width="stretch", column_config={
+            T(c): st.column_config.NumberColumn(format="%+.1f" if c == "Desvio (%)" else "%.0f")
+            for c in ["Previsto (contas)", "Realizado (contas)", "Desvio (%)", "CAC previsto (R$)", "CAC realizado (R$)"]})
+
+    # ---------------- fila de testes
+    st.markdown(L("### O que testar antes de mudar", "### What to test before changing"))
+    st.markdown(L("As maiores mudanças do plano do mês viram hipótese. A curva é estimativa; quem confirma é o teste.",
+                  "The biggest changes in the monthly plan become hypotheses. The curve is an estimate; the test confirms it."))
+    fila = [i for i in np.argsort(-np.abs(x_opt - hoje)) if abs(var[i]) > 0.1][:5]
+    if fila:
+        n_hoje = prever(hoje)
+        st.dataframe(pd.DataFrame([{
+            "Campanha": nome(camps[i]),
+            "Hipótese": L(f"{'Subir' if var[i] > 0 else 'Baixar'} a verba de R$ {br(hoje[i], 1)} para R$ {br(x_opt[i], 1)} mil por semana "
+                          f"{'traz' if var[i] > 0 else 'tira'} {br(abs(n_opt[i] - n_hoje[i]))} contas",
+                          f"{'Raising' if var[i] > 0 else 'Cutting'} spend from R$ {br(hoje[i], 1)}K to R$ {br(x_opt[i], 1)}K/wk "
+                          f"{'adds' if var[i] > 0 else 'removes'} {br(abs(n_opt[i] - n_hoje[i]))} accounts/wk"),
+            "CAC da mudança (R$)": abs((x_opt[i] - hoje[i]) * 1000 / (n_opt[i] - n_hoje[i])),
+            "LTV (R$)": ltv[i],
+            "Risco": (L("Gasto nunca testado", "Spend never tested") if fora[i] else
+                      L("Dentro do que já foi gasto", "Within past spend")),
+        } for i in fila]).rename(columns=T), hide_index=True, width="stretch", column_config={
+            T(c): st.column_config.NumberColumn(format="%.0f") for c in ["CAC da mudança (R$)", "LTV (R$)"]})
+        st.caption(L("Ao subir, vale se o CAC da mudança ficar abaixo do LTV. Ao baixar, vale se ele ficar acima do LTV: "
+                     "a verba cortada não estava se pagando.",
+                     "When raising, it's worth it if the cost per added account stays below LTV. When cutting, it's worth it if "
+                     "it's above LTV: the money cut wasn't paying off."))
+    else:
+        st.info(L("O plano do mês quase não muda as campanhas de hoje.", "The monthly plan barely changes today's campaigns."))
+    st.markdown(L("Para fazer o teste: [DaVinci](https://testeabdesenho.streamlit.app/) calcula amostra e duração, e "
+                  "[Michelangelo](https://testeabmensuracao.streamlit.app/) lê o resultado.",
+                  "To run the test: [DaVinci](https://testeabdesenho.streamlit.app/) sizes the sample and duration, and "
+                  "[Michelangelo](https://testeabmensuracao.streamlit.app/) reads the result."))
 
 # ================================================================== METODOLOGIA
 with abas[4]:
@@ -795,13 +1169,13 @@ in). That's why you can turn on **"Show the true curve"** and see whether the mo
     st.markdown('<div class="caixa">' + L(
         '<b>O que é igual ao original:</b> campanha = mídia × tipo × subtipo; pontos semanais; '
         'curva de Hill; penalização; teste de várias janelas de histórico por campanha; MAPE de treino e teste '
-        'no gráfico; tabela de coeficientes.<br><b>O que é acréscimo desta versão:</b> a aba de saturação '
-        '(CAC marginal e gasto de saturação), o simulador de verba, a curva verdadeira e a separação '
+        'no gráfico; tabela de coeficientes; calculadora que dividia a verba do mês seguinte entre as campanhas (era uma planilha).<br><b>O que é acréscimo desta versão:</b> a aba de saturação '
+        '(CAC marginal e gasto de saturação), o plano do ano, o previsto × realizado, a fila de testes, a curva verdadeira e a separação '
         'explícita entre validação e teste descrita abaixo.',
         '<b>What matches the original:</b> campaign = channel × product × format; weekly points; Hill curve; '
         'penalty; testing several history windows per campaign; train and test MAPE on the chart; coefficients '
-        'table.<br><b>What this version adds:</b> the saturation tab (marginal CAC and saturation spend), the '
-        'budget simulator, the true curve and the explicit split between validation and test described below.')
+        'table; a calculator that split the next month\'s budget across campaigns (it was a spreadsheet).<br><b>What this version adds:</b> the saturation tab (marginal CAC and saturation spend), the '
+        'annual plan, forecast vs. actual, the test queue, the true curve and the explicit split between validation and test described below.')
         + '</div>', unsafe_allow_html=True)
 
     st.markdown(L("### 1. O que é uma curva de resposta", "### 1. What a response curve is"))
@@ -928,7 +1302,7 @@ medido nas {M.SEMANAS_TESTE} semanas finais. Essa é a **curva de avaliação**:
 Depois vem a **curva final**: a mesma janela de N semanas, agora terminando na semana mais recente — ou seja, usando
 também as semanas de teste. Separar treino e teste é para **medir** o erro; na hora de **recomendar**, não faz sentido
 jogar fora justamente as semanas mais recentes, que são as que melhor refletem o momento da campanha. Por isso
-saturação, CAC marginal e simulador usam sempre a curva final.
+saturação, CAC marginal e calculadora de verba usam sempre a curva final.
 """, f"""
 A long history gives more points, but it can mix in a campaign that has changed (new creative, pricier auction).
 A short history reflects the moment, but has few points. Instead of picking one number for all of them, Ícaro
@@ -950,7 +1324,7 @@ the model.
 Then comes the **final curve**: the same N-week window, now ending at the most recent week — that is, also using
 the test weeks. Splitting train and test is for **measuring** the error; when it's time to **recommend**, it makes
 no sense to throw away precisely the most recent weeks, which best reflect the campaign's current moment. That's
-why saturation, marginal CAC and the simulator always use the final curve.
+why saturation, marginal CAC and the budget calculator always use the final curve.
 """))
     c_jan = st.selectbox(L("Ver a escolha da janela para", "See the window choice for"), list(ajustes.keys()),
                          key="jan_sel", format_func=nome)
@@ -1055,7 +1429,7 @@ why saturation, marginal CAC and the simulator always use the final curve.
 - **CAC marginal** = quanto custa a **próxima** conta se eu colocar mais um pouco de verba. Vem da inclinação
   da curva no ponto de gasto atual. É ele que diz se vale a pena aumentar a verba.
 - **Gasto de saturação** = gasto em que o CAC marginal bate o limite que o negócio aceita pagar.
-- **Simulador:** vai entregando a verba em fatias pequenas, cada fatia para a campanha que devolve mais contas
+- **Calculadora de verba:** vai entregando a verba em fatias pequenas, cada fatia para a campanha que devolve mais contas
   por ela, e depois refina com um otimizador. Cada campanha fica limitada a 30% acima do maior gasto que já teve,
   porque além disso a curva é extrapolação.
 """, """
@@ -1063,7 +1437,7 @@ why saturation, marginal CAC and the simulator always use the final curve.
 - **Marginal CAC** = how much the **next** account costs if I put in a bit more budget. It comes from the
   curve's slope at the current spend. It's what tells you whether raising the budget pays off.
 - **Saturation spend** = the spend at which marginal CAC hits the limit the business is willing to pay.
-- **Simulator:** hands out the budget in small slices, each slice to the campaign that returns the most accounts
+- **Budget calculator:** hands out the budget in small slices, each slice to the campaign that returns the most accounts
   for it, and then refines with an optimizer. Each campaign is capped at 30% above the highest spend it has ever
   had, because beyond that the curve is extrapolation.
 """))
@@ -1075,7 +1449,7 @@ why saturation, marginal CAC and the simulator always use the final curve.
   O jeito de separar isso de verdade é teste de verba (geo-teste ou teste de holdout).
 - Quando a campanha muda de patamar (quebra), sobra pouco histórico do "novo normal": a janela curta acerta o
   momento, mas a curva fica mais incerta. Dá pra ver isso em *Google | Empréstimo | PMax* com a curva verdadeira ligada.
-- Fora da faixa de gasto já testada, a curva é chute — por isso a linha pontilhada e o teto no simulador.
+- Fora da faixa de gasto já testada, a curva é chute — por isso a linha pontilhada e o teto na calculadora.
 """, """
 - The curve looks at each campaign in isolation: it doesn't account for one channel helping another, nor for the
   effect that carries over into the following weeks (*adstock*). That's what MMM is for, one step further.
@@ -1085,7 +1459,7 @@ why saturation, marginal CAC and the simulator always use the final curve.
   the moment right, but the curve becomes more uncertain. You can see it in *Google | Loan | PMax* with the true
   curve turned on.
 - Outside the spend range already tested, the curve is a guess — hence the dotted line and the cap in the
-  simulator.
+  budget calculator.
 """))
 
 # ================================================================== GLOSSÁRIO
@@ -1100,7 +1474,17 @@ with abas[5]:
         ("γ (gama) — meia-carga", "Gasto semanal em que a campanha chega à metade do teto."),
         ("α (alfa) — formato", "Até 1: curva em C (deita desde o começo). Acima de 1: curva em S (demora a engrenar)."),
         ("CAC", "Custo de aquisição de cliente: gasto ÷ novas contas abertas."),
+        ("CPM", "Custo de mil impressões: gasto ÷ impressões × 1.000."),
+        ("CTR", "Taxa de clique: cliques ÷ impressões."),
+        ("CPC", "Custo por clique: gasto ÷ cliques."),
+        ("Conversão", "Dos cliques, quantos viraram conta aberta."),
         ("CAC marginal", "Quanto custa a PRÓXIMA conta se a verba subir um pouco. Sobe conforme a campanha satura."),
+        ("LTV", "Quanto uma conta deixa de margem durante o tempo em que fica ativa: receita por mês × margem × meses."),
+        ("LTV:CAC", "Quantas vezes o valor da conta paga o custo de trazê-la. Abaixo de 1, a conta dá prejuízo."),
+        ("ROAS", "Receita ÷ verba. Aqui, a receita dos primeiros 12 meses das contas trazidas."),
+        ("ROAS ponderado (blended)", "Receita total ÷ verba total. Equivale à média do ROAS das campanhas pesada pela verba de cada uma."),
+        ("ROAS marginal", "Quanto o PRÓXIMO real traz de receita. O ROAS médio pode estar ótimo e o marginal já ruim."),
+        ("Tempo para se pagar (payback)", "Meses de margem até cobrir o CAC."),
         ("MAPE", "Erro percentual absoluto médio. MAPE de 8% = o modelo erra, em média, 8% para cima ou para baixo."),
         ("Treino, validação e teste", "Treino ensina a curva; validação escolhe a janela; teste mede o erro em semanas que o modelo nunca viu."),
         ("Janela de histórico", "Quantas semanas passadas entram no ajuste da curva."),
@@ -1120,7 +1504,17 @@ with abas[5]:
         ("γ (gamma) — half-saturation", "The weekly spend at which the campaign reaches half of the ceiling."),
         ("α (alpha) — shape", "Up to 1: C-shaped curve (flattens from the start). Above 1: S-shaped curve (slow to take off)."),
         ("CAC", "Customer acquisition cost: spend ÷ new accounts opened."),
+        ("CPM", "Cost per thousand impressions: spend ÷ impressions × 1,000."),
+        ("CTR", "Click-through rate: clicks ÷ impressions."),
+        ("CPC", "Cost per click: spend ÷ clicks."),
+        ("Conversion", "Out of the clicks, how many became an account."),
         ("Marginal CAC", "How much the NEXT account costs if the budget goes up a bit. It rises as the campaign saturates."),
+        ("LTV", "The margin an account leaves while it's active: revenue per month × margin × months."),
+        ("LTV:CAC", "How many times an account's value covers the cost of acquiring it. Below 1, the account loses money."),
+        ("ROAS", "Revenue ÷ budget. Here, the first 12 months of revenue from the accounts acquired."),
+        ("Blended ROAS", "Total revenue ÷ total budget. The same as the average of the campaigns' ROAS weighted by each one's budget."),
+        ("Marginal ROAS", "How much revenue the NEXT real brings. Average ROAS can look great while the marginal is already poor."),
+        ("Payback", "Months of margin needed to cover CAC."),
         ("MAPE", "Mean absolute percentage error. An 8% MAPE = the model misses, on average, by 8% up or down."),
         ("Train, validation and test", "Train teaches the curve; validation picks the window; test measures the error on weeks the model never saw."),
         ("History window", "How many past weeks go into fitting the curve."),

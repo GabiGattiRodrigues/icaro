@@ -34,7 +34,20 @@ CAMPANHAS = [
     ("Meta | Conta Digital | Feed",      330, 55, 1.0,  50, None, 1.00),
     ("TikTok | Conta PJ | In-Feed",      150, 35, 1.5,  20, None, 1.00),
     ("TikTok | Investimentos | Spark Ads", 170, 40, 1.2,  38, None, 1.00),
+    ("YouTube | Cartão | In-Stream",     300, 70, 1.5,  50, None, 1.00),
+    ("YouTube | Conta Digital | Shorts", 260, 55, 1.2,  32, None, 1.00),
+    ("LinkedIn | Conta PJ | Sponsored Content", 140, 50, 1.2, 35, None, 1.00),
+    ("LinkedIn | Conta PJ | Lead Gen",   110, 40, 1.0,  24, None, 1.00),
 ]
+
+# CPM (R$ por mil impressões) e CTR (%) de partida por mídia e formato (valores inventados, só para dar escala)
+ENTREGA = {
+    ("Google", "Search"): (280, 6.0), ("Google", "Display"): (9, 0.45), ("Google", "PMax"): (32, 1.3),
+    ("Google", "Discovery"): (20, 0.9), ("Meta", "Feed"): (26, 1.1), ("Meta", "Reels"): (18, 0.8),
+    ("Meta", "Stories"): (17, 0.7), ("TikTok", "Spark Ads"): (15, 0.8), ("TikTok", "In-Feed"): (13, 0.6),
+    ("YouTube", "In-Stream"): (22, 0.55), ("YouTube", "Shorts"): (12, 0.40),
+    ("LinkedIn", "Sponsored Content"): (120, 0.65), ("LinkedIn", "Lead Gen"): (140, 0.75),
+}
 
 
 def hill(x, beta, gamma, alpha):
@@ -81,9 +94,36 @@ def gerar():
     return pd.DataFrame(linhas), pd.DataFrame(params)
 
 
+def entrega(df):
+    """Impressões e cliques coerentes com o gasto e as contas que já existem.
+
+    O CPM varia um pouco e encarece no fim do ano (leilão). O CTR cai quando a verba sobe (o mesmo público
+    vê mais vezes) e quando a campanha quebra (criativo cansado). A conversão é o que sobra: contas ÷ cliques.
+    Usa um sorteio próprio para não mexer no gasto nem nas contas.
+    """
+    rng = np.random.default_rng(SEED + 1)
+    quebras = {c[0]: (c[5], c[6]) for c in CAMPANHAS}
+    partes = []
+    for nome, d in df.groupby("campanha", sort=False):
+        d = d.copy()
+        cpm0, ctr0 = ENTREGA[(d.midia.iloc[0], d.subtipo.iloc[0])]
+        n = len(d)
+        mes = pd.to_datetime(d.semana).dt.month.to_numpy()
+        cpm = cpm0 * np.where(mes == 11, 1.22, np.where(mes == 12, 1.10, 1.0)) * rng.lognormal(0, 0.05, n)
+        ctr = ctr0 / 100 * (d.gasto_mil / d.gasto_mil.median()).to_numpy() ** -0.15 * rng.lognormal(0, 0.04, n)
+        quebra, fator = quebras[nome]
+        if quebra is not None:
+            ctr[quebra:] *= fator
+        d["impressoes"] = np.round(d.gasto_mil * 1000 / cpm * 1000).astype(int)
+        d["cliques"] = np.round(d.impressoes * ctr).astype(int)
+        partes.append(d)
+    return pd.concat(partes, ignore_index=True)
+
+
 if __name__ == "__main__":
     pasta = Path(__file__).parent
     df, par = gerar()
+    df = entrega(df)
     df.to_csv(pasta / "base_semanal.csv", index=False)
     par.to_csv(pasta / "parametros_verdadeiros.csv", index=False)
     print(df.groupby("campanha")[["gasto_mil", "contas_abertas"]].mean().round(1))

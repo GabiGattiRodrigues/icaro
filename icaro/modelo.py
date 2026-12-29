@@ -83,7 +83,7 @@ class Ajuste:
     - Curva de AVALIAÇÃO (beta_aval, gamma_aval, alpha_aval): treinada sem as últimas semanas; serve só para
       medir o erro (MAPE de treino e de teste).
     - Curva FINAL (beta, gamma, alpha): mesma janela, mas terminando na semana mais recente, ou seja, usando
-      também as semanas de teste. É ela que vale para saturação, CAC marginal e simulador.
+      também as semanas de teste. É ela que vale para saturação, CAC marginal e calculadora de verba.
     """
     campanha: str
     beta: float
@@ -186,10 +186,10 @@ def gasto_saturacao(aj: Ajuste, cac_marginal_limite: float, x_max: float) -> flo
 
 # ---------------------------------------------------------------- alocação de verba
 def alocar_verba(ajustes: list[Ajuste], orcamento: float, teto: np.ndarray, piso: np.ndarray | None = None,
-                 passos: int = 800):
-    """Distribui o orçamento semanal para maximizar contas abertas.
+                 passos: int = 800, pesos: np.ndarray | None = None):
+    """Distribui o orçamento semanal para maximizar contas abertas (ou contas × peso, ex.: LTV).
 
-    Greedy por passos pequenos: cada fatia vai para a campanha que mais devolve contas
+    Greedy por passos pequenos: cada fatia vai para a campanha que mais devolve resultado
     por aquela fatia. Em curva "S" o retorno do primeiro pedaço é baixo, então a comparação
     é feita também para um bloco maior (evita deixar uma campanha boa zerada) e depois
     o resultado é refinado com um otimizador contínuo.
@@ -197,33 +197,32 @@ def alocar_verba(ajustes: list[Ajuste], orcamento: float, teto: np.ndarray, piso
     n = len(ajustes)
     piso = np.zeros(n) if piso is None else np.asarray(piso, float)
     teto = np.asarray(teto, float)
+    pesos = np.ones(n) if pesos is None else np.asarray(pesos, float) / np.mean(pesos)
+    beta, gamma, alpha = (np.array([getattr(a, k) for a in ajustes]) for k in ("beta", "gamma", "alpha"))
+    f = lambda v: pesos * hill(v, beta, gamma, alpha)
     orcamento = float(np.clip(orcamento, piso.sum(), teto.sum()))
     x = piso.copy()
     passo = (orcamento - piso.sum()) / passos if passos else 0
-    f = lambda i, v: float(ajustes[i].prever(v))
     restante = orcamento - x.sum()
     while restante > 1e-9:
         p = min(passo, restante)
-        melhor_i, melhor_ganho = None, -1.0
-        for i in range(n):
-            if x[i] + p > teto[i] + 1e-9:
-                continue
-            ganho = f(i, x[i] + p) - f(i, x[i])
-            # olhar um bloco maior para não travar em curva S
-            bloco = min(teto[i] - x[i], 20 * p)
-            if bloco > p:
-                ganho = max(ganho, (f(i, x[i] + bloco) - f(i, x[i])) / bloco * p)
-            if ganho > melhor_ganho:
-                melhor_i, melhor_ganho = i, ganho
-        if melhor_i is None:
+        cabe = x + p <= teto + 1e-9
+        if not cabe.any():
             break
-        x[melhor_i] += p
+        base = f(x)
+        ganho = f(x + p) - base
+        # olhar um bloco maior para não travar em curva S
+        bloco = np.maximum(np.minimum(teto - x, 20 * p), p)
+        ganho = np.maximum(ganho, (f(x + bloco) - base) / bloco * p)
+        i = int(np.argmax(np.where(cabe, ganho, -np.inf)))
+        x[i] += p
         restante -= p
 
     # refino contínuo
-    obj = lambda v: -sum(f(i, v[i]) for i in range(n))
-    r = minimize(obj, x, method="SLSQP", bounds=list(zip(piso, teto)),
-                 constraints=[{"type": "eq", "fun": lambda v: v.sum() - orcamento}],
+    obj = lambda v: -f(v).sum()
+    r = minimize(obj, x, jac=lambda v: -pesos * hill_derivada(v, beta, gamma, alpha), method="SLSQP",
+                 bounds=list(zip(piso, teto)),
+                 constraints=[{"type": "eq", "fun": lambda v: v.sum() - orcamento, "jac": lambda v: np.ones(n)}],
                  options={"maxiter": 300, "ftol": 1e-9})
     if r.success and -r.fun >= -obj(x) - 1e-6:
         x = np.clip(r.x, piso, teto)
