@@ -4,6 +4,8 @@ Até onde vale a pena investir em cada campanha antes de o retorno derreter.
 
 App: https://icarocurvahill.streamlit.app/
 
+📓 **Código explicado passo a passo:** [abrir no Colab](https://colab.research.google.com/github/GabiGattiRodrigues/icaro/blob/main/icaro.ipynb) (com de-para em SQL).
+
 🌐 Português e inglês: botão PT/EN no topo da barra lateral (ou `?lang=en` na URL).
 
 Curvas de resposta (curva de Hill) do investimento semanal em mídia contra **contas abertas**, uma curva por
