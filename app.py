@@ -1,5 +1,6 @@
 """Ícaro — curvas de resposta de mídia: até onde vale a pena investir."""
 import importlib
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -193,6 +194,43 @@ ULT = df.semana.max()
 def atual(c, semanas=4):
     d = df[(df.campanha == c)].sort_values("semana").tail(semanas)
     return d.gasto_mil.mean(), d.contas_abertas.mean()
+
+
+def campo_reais(onde, rotulo, padrao, minimo, maximo, chave, ajuda=""):
+    """Campo de verba em reais, com pontos (1.798.000). Também entende "1,8 milhão" e "900 mil". Devolve em R$ mil."""
+    k_ = f"{chave}_{padrao}_{i18n.idioma()}"
+    escrever = lambda mil: f"{int(round(mil * 1000)):,}" if EN else f"{int(round(mil * 1000)):,}".replace(",", ".")
+
+    def ler(texto):
+        t = texto.lower().replace("r$", "").strip()
+        n = re.search(r"\d[\d.,]*", t)
+        if not n:
+            return None
+        n = n.group().rstrip(".,")
+        fator = 1000 if re.search(r"mi(?!l\b)|m\b", t) else 1 if re.search(r"mil\b|k\b", t) else None
+        if fator is None:                                    # valor inteiro: pontos e vírgulas só separam
+            n = re.sub(r"[.,]\d{1,2}$", "", n)               # tira os centavos, se houver
+            return float(re.sub(r"[.,]", "", n)) / 1000
+        n = n.replace(",", "") if EN else n.replace(".", "").replace(",", ".") if "," in n else n
+        return float(n) * fator
+
+    def arrumar():
+        v = ler(st.session_state[k_])
+        aviso = ""
+        if v is None:
+            v, aviso = padrao, L("Não entendi o valor e voltei para o inicial.", "I couldn't read that value, so I went back to the initial one.")
+        elif not minimo <= v <= maximo:
+            v = min(max(v, minimo), maximo)
+            aviso = L(f"Ajustei para {brl(v)}: aqui dá para usar de {brl(minimo)} a {brl(maximo)}.", f"Adjusted to {brl(v)}: this accepts from {brl(minimo)} to {brl(maximo)}.")
+        st.session_state[k_], st.session_state[k_ + "_v"], st.session_state[k_ + "_a"] = escrever(v), v, aviso
+
+    if k_ not in st.session_state:
+        st.session_state[k_] = escrever(st.session_state.get(k_ + "_v", padrao))
+    onde.text_input(rotulo, key=k_, on_change=arrumar,
+                    help=(ajuda + " " + L(f"De {brl(minimo)} a {brl(maximo)}.", f"From {brl(minimo)} to {brl(maximo)}.")).strip().replace("$", "\\$"))
+    if st.session_state.get(k_ + "_a"):
+        onde.caption("⚠️ " + st.session_state[k_ + "_a"].replace("$", "\\$"))
+    return float(st.session_state.get(k_ + "_v", padrao))
 
 
 def x_max_campanha(c):
@@ -760,13 +798,12 @@ with abas[3]:
     v_min = int(np.ceil(max(piso.sum(), teto.sum() * 0.05) * SEM_MES))
     v_max = int(np.floor(teto.sum() * SEM_MES))
     with e1:
-        orc_mes = st.number_input(
-            L(f"Verba total de {MESES[mes_plano.month - 1]}/{mes_plano.year} (R$ mil)",
-              f"Total budget for {MESES[mes_plano.month - 1]} {mes_plano.year} (R$ K)"),
-            min_value=v_min, max_value=v_max, value=int(np.clip(round(total_hoje * SEM_MES), v_min, v_max)), step=50,
-            help=L(f"Começa no ritmo das últimas 4 semanas ({brl(total_hoje)} por semana).",
+        orc_mes = campo_reais(
+            st, L(f"Verba total de {MESES[mes_plano.month - 1]}/{mes_plano.year} (R$)",
+                  f"Total budget for {MESES[mes_plano.month - 1]} {mes_plano.year} (R$)"),
+            int(np.clip(round(total_hoje * SEM_MES), v_min, v_max)), v_min, v_max, "verba_mes",
+            ajuda=L(f"Começa no ritmo das últimas 4 semanas ({brl(total_hoje)} por semana).",
                    f"Starts at the pace of the last 4 weeks ({brl(total_hoje)} per week)."))
-        st.caption(md(L(f"A verba é digitada em milhares: {orc_mes} = **{brl(orc_mes)}**.", f"Budget is typed in thousands: {orc_mes} = **{brl(orc_mes)}**.")))
         meta = st.number_input(L("Meta de contas no mês (opcional)", "Target accounts for the month (optional)"),
                                min_value=0, value=0, step=500)
 
@@ -1090,9 +1127,7 @@ with abas[6]:
     rot = [f"{MESES[m.month - 1]}/{str(m.year)[2:]}" for m in meses]
     a1, a2 = st.columns([1, 2])
     with a1:
-        orc_ano = st.number_input(L("Verba do ano (R$ mil)", "Annual budget (R$ K)"), min_value=v_min * 12,
-                                  max_value=v_max * 12, value=int(orc_mes * 12), step=500)
-        st.caption(md(f"{orc_ano} = **{brl(orc_ano)}**"))
+        orc_ano = campo_reais(st, L("Verba do ano (R$)", "Annual budget (R$)"), int(orc_mes * 12), v_min * 12, v_max * 12, "verba_ano")
     PESO = L("Peso do mês", "Month weight")
     with a2:
         pes = st.data_editor(pd.DataFrame([[130 if m.month == 11 else 100 for m in meses]], columns=rot, index=[PESO]),
