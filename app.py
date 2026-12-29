@@ -116,6 +116,10 @@ def br(v, casas=0):
 
 
 def brl(v_mil, casas=0):
+    """Recebe R$ mil. A partir de um milhão, escreve em milhões: 1798 vira R$ 1,80 milhão, não R$ 1.798 mil."""
+    if abs(v_mil) >= 999.5:
+        m = v_mil / 1000
+        return f"R$ {br(m, 2)}" + L(" milhões" if abs(round(m, 2)) >= 2 else " milhão", "M")
     return f"R$ {br(v_mil, casas)}{MIL}"
 
 
@@ -762,6 +766,7 @@ with abas[3]:
             min_value=v_min, max_value=v_max, value=int(np.clip(round(total_hoje * SEM_MES), v_min, v_max)), step=50,
             help=L(f"Começa no ritmo das últimas 4 semanas ({brl(total_hoje)} por semana).",
                    f"Starts at the pace of the last 4 weeks ({brl(total_hoje)} per week)."))
+        st.caption(md(L(f"A verba é digitada em milhares: {orc_mes} = **{brl(orc_mes)}**.", f"Budget is typed in thousands: {orc_mes} = **{brl(orc_mes)}**.")))
         meta = st.number_input(L("Meta de contas no mês (opcional)", "Target accounts for the month (optional)"),
                                min_value=0, value=0, step=500)
 
@@ -924,17 +929,17 @@ with abas[3]:
     # ---------------- até onde vale subir a verba
     st.markdown(L("#### Até onde vale subir a verba", "#### How far it pays to raise the budget"))
     fv = go.Figure()
-    fv.add_scatter(x=FR.gasto_mil * SEM_MES, y=FR.retorno_marginal, mode="lines",
+    fv.add_scatter(x=FR.gasto_mil * SEM_MES / 1000, y=FR.retorno_marginal, mode="lines",
                    line=dict(color=AZUL_ESC, width=2.5),
-                   hovertemplate=L("Verba: R$ %{x:,.0f} mil<br>Próximo R$ 1 volta como R$ %{y:.2f}",
-                                   "Budget: R$ %{x:,.0f}K<br>Next R$ 1 returns R$ %{y:.2f}") + "<extra></extra>")
+                   hovertemplate=L("Verba: R$ %{x:,.2f} milhões<br>Próximo R$ 1 volta como R$ %{y:.2f}",
+                                   "Budget: R$ %{x:,.2f}M<br>Next R$ 1 returns R$ %{y:.2f}") + "<extra></extra>")
     fv.add_hline(y=1, line=dict(color=STATUS["passou"][0], width=1.5, dash="dash"),
                  annotation_text=L("abaixo daqui não se paga", "below this it doesn't pay off"),
                  annotation_position="bottom left")
-    fv.add_vline(x=orc_mes, line=dict(color="#f2b233", width=2),
+    fv.add_vline(x=orc_mes / 1000, line=dict(color="#f2b233", width=2),
                  annotation_text=L("sua verba", "your budget"), annotation_position="top right")
     lay(fv, height=330, showlegend=False, margin=dict(l=10, r=10, t=40, b=10))
-    fv.update_xaxes(title=L("Verba do mês (R$ mil)", "Monthly budget (R$ K)"), **EIXO)
+    fv.update_xaxes(title=L("Verba do mês (R$ milhões)", "Monthly budget (R$ M)"), tickformat=",.1f", **EIXO)
     fv.update_yaxes(title=L("LTV por R$ 1 a mais", "LTV per extra R$ 1"), rangemode="tozero", **EIXO)
     st.plotly_chart(fv, width="stretch")
 
@@ -1087,6 +1092,7 @@ with abas[6]:
     with a1:
         orc_ano = st.number_input(L("Verba do ano (R$ mil)", "Annual budget (R$ K)"), min_value=v_min * 12,
                                   max_value=v_max * 12, value=int(orc_mes * 12), step=500)
+        st.caption(md(f"{orc_ano} = **{brl(orc_ano)}**"))
     PESO = L("Peso do mês", "Month weight")
     with a2:
         pes = st.data_editor(pd.DataFrame([[130 if m.month == 11 else 100 for m in meses]], columns=rot, index=[PESO]),
@@ -1114,15 +1120,15 @@ with abas[6]:
                         f"{brl(orc_ano)} informados.",
                         f"Some month hit the minimum or maximum the campaigns accept. The plan uses {brl(tot.verba)} of the "
                         f"{brl(orc_ano)} entered.")), icon="⚠️")
-    fa = go.Figure(go.Bar(x=ano.mes, y=ano.verba, marker_color=[AZUL if r >= 1 else LARANJA for r in ano.retorno],
+    fa = go.Figure(go.Bar(x=ano.mes, y=ano.verba / 1000, marker_color=[AZUL if r >= 1 else LARANJA for r in ano.retorno],
                           customdata=np.stack([ano.contas, ano.verba * 1000 / ano.contas, ano.retorno], axis=-1),
-                          hovertemplate=L("%{x}<br>Verba: R$ %{y:,.0f} mil<br>Contas: %{customdata[0]:,.0f}<br>"
+                          hovertemplate=L("%{x}<br>Verba: R$ %{y:,.2f} milhões<br>Contas: %{customdata[0]:,.0f}<br>"
                                           "CAC: R$ %{customdata[1]:.0f}<br>Próximo R$ 1 volta como R$ %{customdata[2]:.2f}",
-                                          "%{x}<br>Budget: R$ %{y:,.0f}K<br>Accounts: %{customdata[0]:,.0f}<br>"
+                                          "%{x}<br>Budget: R$ %{y:,.2f}M<br>Accounts: %{customdata[0]:,.0f}<br>"
                                           "CAC: R$ %{customdata[1]:.0f}<br>Next R$ 1 returns R$ %{customdata[2]:.2f}")
                                         + "<extra></extra>"))
     lay(fa, height=300, showlegend=False, margin=dict(l=10, r=10, t=20, b=10))
-    fa.update_yaxes(title=L("Verba (R$ mil)", "Budget (R$ K)"), **EIXO)
+    fa.update_yaxes(title=L("Verba (R$ milhões)", "Budget (R$ M)"), tickformat=",.1f", **EIXO)
     fa.update_xaxes(type="category", **{**EIXO, "showgrid": False})
     st.plotly_chart(fa, width="stretch")
     st.caption(L("Laranja: mês em que a última fatia da verba não se paga pelo LTV. O plano supõe que as curvas de hoje valem "
